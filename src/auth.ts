@@ -1,6 +1,6 @@
 import type { AuthRequest } from "@cloudflare/workers-oauth-provider";
 import type { Env, Props } from "./env";
-import { allowedLogin, publicOrigin } from "./env";
+import { allowedLogin, publicOrigin, redirectAllowed } from "./env";
 
 // Login for MCP clients (Claude): the OAuth provider sends the user here, we show what is asking
 // for access, then sign them in with GitHub and only let ALLOWED_GITHUB_LOGIN through.
@@ -68,6 +68,9 @@ async function showConsent(request: Request, env: Env): Promise<Response> {
   const authRequest = await env.OAUTH_PROVIDER.parseAuthRequest(request);
   const client = await env.OAUTH_PROVIDER.lookupClient(authRequest.clientId);
   if (!client) return page("Unknown app", "<p>This app isn't registered.</p>", 400);
+  if (!redirectAllowed(authRequest.redirectUri, env)) {
+    return page("Not allowed", "<p>This server only connects to Claude.</p>", 403);
+  }
 
   const state = randomId();
   const csrf = randomId();
@@ -116,6 +119,7 @@ async function callback(request: Request, env: Env): Promise<Response> {
   await env.OAUTH_KV.delete(`auth:${state}`);
   if (!stored || !code) return page("Sign-in failed", "<p>The request expired. Start again from Claude.</p>", 400);
   const authRequest = JSON.parse(stored) as AuthRequest;
+  if (!redirectAllowed(authRequest.redirectUri, env)) return page("Not allowed", "<p>This server only connects to Claude.</p>", 403);
 
   const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
     method: "POST",
